@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  @apply border-slate-200;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900;
+}
+
+@layer components {
+  .prose-table {
+    @apply w-full border-collapse;
+  }
+
+  .prose-table th {
+    @apply bg-slate-100 px-4 py-2 text-left text-sm font-semibold text-slate-900;
+  }
+
+  .prose-table td {
+    @apply border-t border-slate-200 px-4 py-2 text-sm;
+  }
+}

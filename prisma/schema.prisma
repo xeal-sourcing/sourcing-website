@@ -1,0 +1,265 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ CORE MODELS ============
+
+/// Investment thesis with versioning support
+model Thesis {
+  id                 String @id @default(cuid())
+  name               String
+  description        String
+  version            Int @default(1)
+  isActive           Boolean @default(true)
+
+  // Targeting criteria
+  targetStages       String // JSON array: ["Seed", "Series A", "Series B", "Series C"]
+  sectors            String // JSON array: ["enterprise software", "fintech", "AI"]
+  keywordInclude     String // JSON array
+  keywordExclude     String // JSON array
+  geoFocus           String // JSON array: ["US", "EU"]
+  customerFocus      String // e.g., "banks, hedge funds"
+
+  // Investor criteria (influences scoring, not a hard filter)
+  allowedInvestorGeographies String? // JSON array: ["US", "UK", "EU"]
+  investorGeoRequirement     String @default("ignore") // "any" | "primary" | "ignore"
+  // - "any": company must have ANY investor in allowed geographies (soft signal)
+  // - "primary": preferred if investor headquarters matches allowed geography (soft signal)
+  // - "ignore": don't consider investor geography (default)
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  companies          Company[]
+  metrics            Metrics[]
+
+  @@index([isActive])
+  @@index([version])
+}
+
+/// Investor reference (VC, Angel, Corporate)
+model Investor {
+  id        String @id @default(cuid())
+  name      String @unique
+  geography String // "US", "UK", "EU"
+  type      String // "VC", "Angel", "Corporate"
+
+  createdAt DateTime @default(now())
+
+  // Relations
+  companies CompanyInvestor[]
+
+  @@index([geography])
+  @@index([type])
+}
+
+/// Many-to-many join: Companies to Investors
+model CompanyInvestor {
+  id         String @id @default(cuid())
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  investorId String
+  investor   Investor @relation(fields: [investorId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+
+  @@unique([companyId, investorId])
+  @@index([companyId])
+  @@index([investorId])
+}
+
+/// Core company record
+model Company {
+  id                 String @id @default(cuid())
+  name               String
+  website            String?
+  oneLiner           String?
+  stage              String // "Seed", "Series A", "Series B", "Series C", etc.
+
+  // Scoring
+  fundraisingStatus  String @default("Possibly") // "Raising", "Possibly", "Not raising"
+  confidenceScore    Int @default(50) // 0-100
+  qualityScore       Int @default(50) // 0-100
+
+  // Metadata
+  investors          String? // JSON array of investor names (legacy, kept for compatibility)
+  tags               String? // JSON array
+  notes              String?
+
+  lastSeenDate       DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  thesisVersionId    String
+  thesisVersion      Thesis @relation(fields: [thesisVersionId], references: [id], onDelete: Cascade)
+
+  fundraisingEvidence FundraisingEvidence[]
+  linkedinReferences LinkedInReference[]
+  companyInvestors   CompanyInvestor[]
+
+  @@index([thesisVersionId])
+  @@index([stage])
+  @@index([fundraisingStatus])
+  @@index([qualityScore])
+}
+
+/// Evidence that a company is fundraising
+model FundraisingEvidence {
+  id                 String @id @default(cuid())
+  companyId          String
+  company            Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  type               String // "news", "blog", "founder_post", "job_listing", "manual_note"
+  url                String?
+  summary            String
+  strength           String @default("medium") // "weak", "medium", "strong"
+
+  createdAt          DateTime @default(now())
+
+  @@index([companyId])
+}
+
+/// Manual LinkedIn references (never scraped)
+model LinkedInReference {
+  id                 String @id @default(cuid())
+  companyId          String
+  company            Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  founderName        String?
+  linkedinUrl        String // Full LinkedIn profile URL, stored as reference
+  note               String?
+  addedByHuman       Boolean @default(true)
+
+  createdAt          DateTime @default(now())
+
+  @@index([companyId])
+}
+
+// ============ DISCOVERY MODELS ============
+
+/// Raw discovery items from sourcing
+model SourceItem {
+  id                 String @id @default(cuid())
+  url                String @unique
+  title              String
+  snippet            String
+  sourceType         String // "rss", "api", "manual"
+
+  // Analysis
+  signalsDetected    String // JSON array
+  costUnits          Int @default(1)
+  status             String @default("new") // "new", "approved", "ignored", "merged"
+
+  discoveredAt       DateTime @default(now())
+  createdAt          DateTime @default(now())
+
+  @@index([status])
+  @@index([discoveredAt])
+}
+
+// ============ DISTRIBUTION MODELS ============
+
+/// Network segment for targeted digests
+model NetworkSegment {
+  id                 String @id @default(cuid())
+  name               String @unique
+  description        String?
+
+  // Targeting
+  stageFocus         String? // JSON array
+  sectorFocus        String? // JSON array
+  geoFocus           String? // JSON array
+
+  // Recipients
+  emailRecipients    String? // JSON array of emails
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  digests            Digest[]
+
+  @@index([name])
+}
+
+/// Monthly digest
+model Digest {
+  id                 String @id @default(cuid())
+  month              Int
+  year               Int
+
+  networkSegmentId   String
+  networkSegment     NetworkSegment @relation(fields: [networkSegmentId], references: [id], onDelete: Cascade)
+
+  status             String @default("draft") // "draft", "sent"
+
+  // Content
+  html               String?
+  markdown           String?
+
+  // Companies included (JSON array of IDs)
+  includedCompanyIds String? // JSON array
+
+  createdAt          DateTime @default(now())
+  sentAt             DateTime?
+
+  @@index([networkSegmentId])
+  @@index([year, month])
+  @@unique([networkSegmentId, year, month])
+}
+
+// ============ METRICS MODELS ============
+
+/// Daily aggregated metrics
+model Metrics {
+  id                 String @id @default(cuid())
+  date               DateTime @unique
+
+  thesisVersionId    String
+  thesisVersion      Thesis @relation(fields: [thesisVersionId], references: [id], onDelete: Cascade)
+
+  // Counts
+  discoveries        Int @default(0)
+  approvals          Int @default(0)
+  duplicatesMerged   Int @default(0)
+
+  // Scores
+  avgQualityScore    Float @default(50)
+  avgConfidenceScore Float @default(50)
+
+  // Costs
+  spendEstimate      Float @default(0)
+
+  // Top sources (JSON)
+  topSources         String?
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([thesisVersionId])
+  @@index([date])
+}
+
+// ============ BUDGET TRACKING ============
+
+/// Daily budget tracking
+model BudgetUsage {
+  id                 String @id @default(cuid())
+  date               DateTime @unique @default(now())
+
+  dailyCost          Float @default(0)
+  monthlyCost        Float @default(0)
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
